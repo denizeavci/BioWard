@@ -58,7 +58,13 @@ def _sync_runtime_halt(storage: BioWardStorage) -> None:
 
 
 def create_app(db_path: Optional[str] = None) -> FastAPI:
-    app = FastAPI(title="BioWard API", version="0.1.0")
+    app = app = FastAPI(
+        title="BioWard API",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None
+    )
     storage = BioWardStorage(db_path=db_path)
     _sync_runtime_halt(storage)
 
