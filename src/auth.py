@@ -14,19 +14,29 @@ class AuthenticatedUser:
     role: str
 
 
+_REQUIRED_TOKEN_ROLES = (
+    ("BIOWARD_ADMIN_TOKEN", "admin-1", "admin"),
+    ("BIOWARD_REVIEWER_TOKEN", "reviewer-1", "reviewer"),
+    ("BIOWARD_ANALYST_TOKEN", "analyst-1", "analyst"),
+)
+
+
 def _get_token_registry() -> Dict[str, AuthenticatedUser]:
-    """Load synthetic/test role tokens from environment variables."""
-    return {
-        os.getenv("BIOWARD_ADMIN_TOKEN", "test-admin-token"): AuthenticatedUser(
-            user_id="admin-1", role="admin"
-        ),
-        os.getenv("BIOWARD_REVIEWER_TOKEN", "test-reviewer-token"): AuthenticatedUser(
-            user_id="reviewer-1", role="reviewer"
-        ),
-        os.getenv("BIOWARD_ANALYST_TOKEN", "test-analyst-token"): AuthenticatedUser(
-            user_id="analyst-1", role="analyst"
-        ),
-    }
+    """Load role tokens from environment variables, failing if any are missing or empty."""
+    registry: Dict[str, AuthenticatedUser] = {}
+    for env_var, user_id, role in _REQUIRED_TOKEN_ROLES:
+        token = os.getenv(env_var)
+        if not token or not token.strip():
+            raise RuntimeError(
+                f"Missing or empty required authentication environment variable: {env_var}"
+            )
+        registry[token] = AuthenticatedUser(user_id=user_id, role=role)
+    return registry
+
+
+def validate_auth_configuration() -> None:
+    """Validate that all required authentication tokens are configured at startup."""
+    _get_token_registry()
 
 
 def get_current_user(
@@ -66,3 +76,4 @@ def require_roles(*allowed_roles: str):
         return user
 
     return _checker
+
