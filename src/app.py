@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from src.agents import AgentOutcomeStatus, OrchestratorAgent
-from src.auth import AuthenticatedUser, require_roles
+from src.auth import AuthenticatedUser, require_roles, validate_auth_configuration
 from src.storage import BioWardStorage
 from src.tools import AgentHaltError, RUNTIME_CONTROL, submit_insurance_report
 
@@ -58,7 +58,8 @@ def _sync_runtime_halt(storage: BioWardStorage) -> None:
 
 
 def create_app(db_path: Optional[str] = None) -> FastAPI:
-    app = app = FastAPI(
+    validate_auth_configuration()
+    app = FastAPI(
         title="BioWard API",
         version="0.1.0",
         docs_url=None,
@@ -70,7 +71,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> Dict[str, Any]:
-        return {"status": "ok", "agent_halted": RUNTIME_CONTROL.is_halted}
+        return {"status": "ok"}
 
     @app.post("/cases", status_code=status.HTTP_201_CREATED)
     def create_case(
@@ -259,3 +260,4 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
 
 app = create_app()
+
