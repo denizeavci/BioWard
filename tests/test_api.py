@@ -1,10 +1,15 @@
 """API tests for BioWard FastAPI backend."""
 
+import os
 from pathlib import Path
 from typing import Dict
 
 import pytest
 from fastapi.testclient import TestClient
+
+os.environ.setdefault("BIOWARD_ADMIN_TOKEN", "test-admin-token")
+os.environ.setdefault("BIOWARD_REVIEWER_TOKEN", "test-reviewer-token")
+os.environ.setdefault("BIOWARD_ANALYST_TOKEN", "test-analyst-token")
 
 from src.app import create_app
 
@@ -32,6 +37,9 @@ SYNTHETIC_FRAUD_CASE: Dict[str, object] = {
 @pytest.fixture(autouse=True)
 def _force_mock_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BIOWARD_MOCK_LLM", "true")
+    monkeypatch.setenv("BIOWARD_ADMIN_TOKEN", "test-admin-token")
+    monkeypatch.setenv("BIOWARD_REVIEWER_TOKEN", "test-reviewer-token")
+    monkeypatch.setenv("BIOWARD_ANALYST_TOKEN", "test-analyst-token")
 
 
 @pytest.fixture()
@@ -162,3 +170,59 @@ def test_admin_agent_halt_blocks_investigations_and_submissions(client: TestClie
     )
     assert halt_off.status_code == 200
     assert halt_off.json()["halted"] is False
+
+
+@pytest.mark.parametrize(
+    "env_var",
+    ["BIOWARD_ADMIN_TOKEN", "BIOWARD_REVIEWER_TOKEN", "BIOWARD_ANALYST_TOKEN"],
+)
+@pytest.mark.parametrize("mode", ["missing", "empty", "whitespace"])
+def test_startup_fails_on_missing_or_empty_auth_tokens(
+    monkeypatch: pytest.MonkeyPatch, db_file: str, env_var: str, mode: str
+) -> None:
+    if mode == "missing":
+        monkeypatch.delenv(env_var, raising=False)
+    elif mode == "empty":
+        monkeypatch.setenv(env_var, "")
+    else:
+        monkeypatch.setenv(env_var, "   ")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        create_app(db_path=db_file)
+
+    message = str(exc_info.value)
+    assert env_var in message
+    assert "test-admin-token" not in message
+    assert "test-reviewer-token" not in message
+    assert "test-analyst-token" not in message
+
+
+def test_valid_authentication_with_all_configured_tokens(client: TestClient) -> None:
+    # Analyst can create a case
+    analyst_resp = client.post(
+        "/cases",
+        json=dict(SYNTHETIC_FRAUD_CASE, case_id="CASE-AUTH-ANALYST"),
+        headers=ANALYST_HEADERS,
+    )
+    assert analyst_resp.status_code == 201
+
+    # Reviewer can read audit logs
+    reviewer_resp = client.get("/audit-logs", headers=REVIEWER_HEADERS)
+    assert reviewer_resp.status_code == 200
+
+    # Admin can toggle halt
+    admin_resp = client.post(
+        "/admin/halt",
+        json={"halted": False, "reason": "Auth check"},
+        headers=ADMIN_HEADERS,
+    )
+    assert admin_resp.status_code == 200
+
+
+def test_health_does_not_expose_halt_state(client: TestClient) -> None:
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == {"status": "ok"}
+    assert "agent_halted" not in body
+
