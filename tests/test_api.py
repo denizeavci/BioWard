@@ -81,6 +81,14 @@ def test_role_based_permissions(client: TestClient) -> None:
     )
     assert halt_resp.status_code == 403
 
+    # Analyst cannot toggle Agent Halt
+    analyst_halt_resp = client.post(
+        "/admin/halt",
+        json={"halted": True, "reason": "Analyst trying to halt"},
+        headers=ANALYST_HEADERS,
+    )
+    assert analyst_halt_resp.status_code == 403
+
 
 def test_explicit_human_approval_and_rejection(client: TestClient) -> None:
     # 1. Case creation must NOT auto-approve
@@ -225,4 +233,90 @@ def test_health_does_not_expose_halt_state(client: TestClient) -> None:
     body = resp.json()
     assert body == {"status": "ok"}
     assert "agent_halted" not in body
+
+
+def test_bearer_token_authentication_works(client: TestClient) -> None:
+    analyst_resp = client.post(
+        "/cases",
+        json=dict(SYNTHETIC_FRAUD_CASE, case_id="CASE-BEARER-001"),
+        headers={"Authorization": "Bearer test-analyst-token"},
+    )
+    assert analyst_resp.status_code == 201
+
+    reviewer_resp = client.get(
+        "/audit-logs",
+        headers={"Authorization": "Bearer test-reviewer-token"},
+    )
+    assert reviewer_resp.status_code == 200
+
+    admin_resp = client.post(
+        "/admin/halt",
+        json={"halted": False, "reason": "Bearer auth check"},
+        headers={"Authorization": "Bearer test-admin-token"},
+    )
+    assert admin_resp.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        ("POST", "/cases", {"json": SYNTHETIC_FRAUD_CASE}),
+        ("GET", f"/cases/{SYNTHETIC_FRAUD_CASE['case_id']}", {}),
+        (
+            "POST",
+            f"/cases/{SYNTHETIC_FRAUD_CASE['case_id']}/decision",
+            {"json": {"decision": "approve", "note": "Unauthenticated"}},
+        ),
+        ("GET", "/audit-logs", {}),
+        ("GET", "/admin/halt", {}),
+        ("POST", "/admin/halt", {"json": {"halted": True, "reason": "Unauthenticated"}}),
+    ],
+)
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-API-Key": "wrong-token"},
+        {"Authorization": "Bearer wrong-token"},
+    ],
+)
+def test_all_protected_endpoints_reject_missing_and_invalid_credentials(
+    client: TestClient,
+    method: str,
+    path: str,
+    kwargs: Dict[str, object],
+    headers: Dict[str, str],
+) -> None:
+    resp = client.request(method, path, headers=headers, **kwargs)
+    assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("initial_decision", ["approve", "reject"])
+@pytest.mark.parametrize("second_decision", ["approve", "reject"])
+def test_decided_case_cannot_receive_another_decision(
+    client: TestClient,
+    initial_decision: str,
+    second_decision: str,
+) -> None:
+    case_id = f"CASE-DECIDED-{initial_decision}-{second_decision}"
+    create_resp = client.post(
+        "/cases",
+        json=dict(SYNTHETIC_FRAUD_CASE, case_id=case_id),
+        headers=ANALYST_HEADERS,
+    )
+    assert create_resp.status_code == 201
+
+    first_resp = client.post(
+        f"/cases/{case_id}/decision",
+        json={"decision": initial_decision, "note": "Initial decision"},
+        headers=REVIEWER_HEADERS,
+    )
+    assert first_resp.status_code == 200
+
+    second_resp = client.post(
+        f"/cases/{case_id}/decision",
+        json={"decision": second_decision, "note": "Duplicate decision"},
+        headers=REVIEWER_HEADERS,
+    )
+    assert second_resp.status_code == 409
 
