@@ -785,3 +785,4 @@ class OrchestratorAgent:
             reasoning_trace=trace,
             escalation_reason=f"Exceeded max_steps={self.max_steps} in live Gemini loop.",
         )
+
